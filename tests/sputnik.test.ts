@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 
+// Point the dedup store at an in-memory db before src/tools/sputnik.ts pulls in the
+// shared albumStore singleton — otherwise these tests would read/write the real
+// data/albums.db used by production runs.
+process.env.ALBUM_STORE_PATH = ':memory:';
+
 const { parseBestNewMusic, fetchBestNewMusic, parseAlbumReview, fetchAlbumReview, SputnikError } = await import(
 	'../src/lib/sputnik.ts'
 );
-const { sputnikListBestNewMusic, sputnikGetAlbumReview } = await import('../src/tools/sputnik.ts');
+const { sputnikListBestNewMusic, sputnikGetAlbumReview, sputnikRecordPick } = await import('../src/tools/sputnik.ts');
 
 const ctx = { signal: new AbortController().signal, log: { info() {}, warn() {}, error() {} }, toolCallId: 't1' } as any;
 
@@ -127,5 +132,26 @@ describe('sputnik_list_best_new_music tool', () => {
 			album: 'One Assassination Under God - Chapter 2',
 			url: 'https://www.sputnikmusic.com/album/550037/Marilyn-Manson-One-Assassination-Under-God---Chapter-2/',
 		});
+	});
+
+	test('omits an album already recorded as picked', async () => {
+		const pickedUrl = 'https://www.sputnikmusic.com/album/550037/Marilyn-Manson-One-Assassination-Under-God---Chapter-2/';
+		await sputnikRecordPick.run({
+			data: { reviewUrl: pickedUrl, artist: 'Marilyn Manson', album: 'One Assassination Under God - Chapter 2', tracks: ['Exit Wound'] },
+			...ctx,
+		});
+		stubFetch(() => new Response(SAMPLE_HTML, { status: 200 }));
+		const result = await sputnikListBestNewMusic.run({ data: {}, ...ctx });
+		expect(result.output.albums).toHaveLength(1);
+		expect(result.output.albums[0].artist).toBe('M & Ms');
+	});
+});
+
+describe('sputnik_record_pick tool', () => {
+	test('recording twice for the same url does not throw (upsert)', async () => {
+		const url = 'https://www.sputnikmusic.com/review/999/dupe-check/';
+		await sputnikRecordPick.run({ data: { reviewUrl: url, artist: 'A', album: 'B', tracks: [] }, ...ctx });
+		const result = await sputnikRecordPick.run({ data: { reviewUrl: url, artist: 'A', album: 'B', tracks: ['Song'] }, ...ctx });
+		expect(result.output.recorded).toBe(true);
 	});
 });

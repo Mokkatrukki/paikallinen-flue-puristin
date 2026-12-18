@@ -7,7 +7,8 @@
 			"ESNext"
 		],
 		"types": [
-			"node"
+			"node",
+			"bun"
 		],
 		"allowImportingTsExtensions": true,
 		"verbatimModuleSyntax": true,

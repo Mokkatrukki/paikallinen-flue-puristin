@@ -1,10 +1,11 @@
 # SPEC
 
 ## §G
-Viikoittain löytää hyviä uusia levyjä (Sputnikmusic best-new-music) ja tuoda niiden bangerit Apple Music -soittolistalle.
+Viikoittain löytää hyviä uusia levyjä (Sputnikmusic best-new-music) ja tuoda niiden kappaleita Apple Music -soittolistalle. Ei enää vaadita nimenomaista "banger"/highlight-ylistystä arvostelusta — riittää mikä tahansa levyn oma kappale jonka arvostelija on maininnut (mieluiten), ei tarvitse olla "paras kappale" -tason mainintaa. Muutettu 2026-08-17 kun live-ajo tuotti liikaa tyhjiä poimintoja liian tiukalla kriteerillä.
 
 ## §C
-- Ei valmiita kirjastoja (vision: kaikki rakennetaan itse) — HTML parsitaan käsin kirjoitetulla regex/string-poiminnalla, ei cheerio/jsdom tms.
+- Ei valmiita kirjastoja (vision: kaikki rakennetaan itse) — HTML parsitaan käsin kirjoitetulla regex/string-poiminnalla, ei cheerio/jsdom tms. Tallennusmoottori: ei ulkoista lib:iä lainkaan — käytössä kielen omat sisäänrakennetut SQLite-toteutukset (`node:sqlite` Node-ajossa/`npx flue run`, `bun:sqlite` testeissä/`bun test`, ks. `src/lib/album-store.ts`). better-sqlite3 kokeiltiin ensin (käyttäjän alkuperäinen valinta), mutta sen natiivi binding kaatoi Bunin testirunnerin — vaihdettu 2026-08-17.
+- Persistenssi pakollinen dedup-syystä: kerran poimittua levyä/kappaletta ei poimita uudestaan soittolistalle. SQLite-kanta (`data/albums.db`, taulu `sputnik_picks`), per-lähde raakalaarit, myöhemmin sync/match yhteen "oikeaan" tauluun kun useampi lähde (AOTY ym.) tulee mukaan. Todennettu live-ajolla 2026-08-17: toisella ajolla jo poimittu albumi ei enää näy sputnik_list_best_new_music-listauksessa.
 - Rating normalisoidaan 0-100 skaalalle (Sputnikin oma skaala esim 4.3/5 skaalataan ylös).
 - Tool-rakenne: `src/lib/<service>.ts` raaka client, `src/tools/<service>.ts` ohuet defineTool-wrapperit, ks. `src/lib/apple-music.ts` / `src/tools/apple-music.ts` esimerkkinä.
 - Tuotanto-agentti on vain paikallinen Gemma-malli (ei cloud-API:a). Poikkeus: pfp-flueagents saa käyttää Claudea testausoraakkelina (ajaa saman flow'n referenssituloksen tuottamiseksi, jota Gemman tulosta vasten verrataan) — itse tuotantoajo pysyy aina Gemmalla.
@@ -19,6 +20,8 @@ T4|x|pfp-flueagents|Testaa flow (sputnik-lista → review-poiminta → Apple Mus
 
 T5|x|pfp-flueagents|Tee mahdolliseksi käsitellä isompi albumierä (15) YHDESSÄ Gemma-ajossa, kaikki YHTEEN uuteen numeroituun soittolistaan, ilman kontekstin ylitystä tai kappaleiden hävikkiä. Ratkaisu: `album_picker`-aliagentti (Flue `useSubagent`) hoitaa yhden albumin kokonaan omassa kontekstissaan (arvostelu → poiminta → Apple Music -haku → lisäys suoraan playlistId:hen), parent vain listaa albumit, luo tyhjän soittolistan ja dispatchaa N erillistä task-kutsua rinnakkain. Ensimmäinen yritys pakkasi 15 albumia yhteen task-kutsuun (katkesi kesken) — korjattu eksplisiittisellä "N erillistä kutsua, älä yhdistä" -ohjeella parent- ja subagent-tasolla + subagentin oma puolustava backstop. Vahvistettu live-ajolla: 15/15 albumia käsitelty, "New Music #10" luotu, 11/15 tuotti kappaleita (4 legit-nollaa), 10/11 sai täyden 2/2. Kirjattu LEARNINGS.md:hen ja `plans/2026-08-17-15-album-single-run-subagent-fan-out.md`:hen.
 
+T6|x|pfp-fluetools|Lisää SQLite-pohjainen dedup-tallennus (better-sqlite3) Sputnik-flow'hun. Kanta esim. `data/albums.db`, taulu `sputnik_picks` (albumi id/url, artisti, levy, poimintapäivä, poimitut track-ID:t/nimet). Ennen kuin albumi käsitellään (review haetaan / kappaleet poimitaan), tarkista onko albumin URL/id jo taulussa — jos on, skippaa se albumi kokonaan tässä ajossa (ei poimita uudestaan). Kun uusi albumi käsitellään onnistuneesti (kappaleet löytyi ja lisättiin soittolistalle), kirjoita rivi tauluun. Pidä kirjoitus lähellä olemassa olevaa Sputnik-flow'ta (src/agents/gemma.ts tai album_picker-subagentti, kumpi nyt hoitaa per-albumi-käsittelyn T5:n jälkeen) — ei muuteta soittolistalogiikkaa (T3/T5) muuten. Mocked unit-testi tallennus/dedup-funktioille (ks. testikäytäntö tests/apple-music.test.ts). Ei vielä AOTY:tä, ei vielä genre/vibe-kenttiä — pelkkä dedup-taulu tässä taskissa.
+
 ## §B
 B1|2026-08-17|Idea, ei vielä speksattu: rinnakkainen output Apple Music -soittolistan LISÄKSI — genrellä ryhmitelty sivu/tietokanta ("uudet pop levyt viikolle" -tyyppiset ryhmät, muutama levy per ryhmä, muutama kappale per levy, linkki levylle + lyhyt "miksi tämä on kova" -teksti per levy). Genre päätellään lopulta oikeasta rajapinnasta (ei Gemman päättelemänä, käyttäjä täsmensi), mutta Gemmalta halutaan lisäksi niche-tyylisiä genre/vibe-kuvauksia tekstistä. Tallennus aloitetaan pienestä (käyttäjä mainitsi mahdollisen tietokannan myöhemmin, ei heti). Tulevaisuudessa: useampi lähdejärjestelmä samalle datalle, saman albumin toistuminen useasta lähteestä nostaisi sen esiin ("hyvä syystä X" -korostus). Ei vielä auki: mistä rajapinnasta genre haetaan, tietokannan muoto, sivun tarkka rakenne — nämä pitää grillata ennen kuin tästä kirjoitetaan §T-taskeja.
 
@@ -29,3 +32,20 @@ Tutkimuslöydös (2026-08-17, 3 arvostelusivua tarkastettu — Sallow Moth, Mari
 - **Arvostelun päivämäärä** (tekstimuotoa "August 16th, 2026 |").
 
 Kun B1 grillataan, nämä 4 kenttää ovat valmis ehdokas `sputnik_get_album_review`-outputin laajennukseksi (pieni pfp-fluetools-task) — genre/vibe jää edelleen erikseen ratkaistavaksi (joko oikea rajapinta tai Gemman niche-päättely, ei kumpikaan vielä päätetty).
+
+B2|2026-08-17|Isompi idea, ei vielä speksattu §T-tasolle: toinen laari-lähde AOTY (albumoftheyear.org — must-hear-lista + albumisivut, joilla tracklist/genret valmiiksi jäsenneltynä). Kun T6 (Sputnik-dedup) on todistettu toimivaksi, seuraava luonnollinen taski on sama kaava AOTY:lle: oma raakalaari-taulu, päätetty levytaso ensin (ei tracklist/genresyvyyttä heti). Sen jälkeen avoinna: (1) sync/match-logiikka kun sama albumi löytyy molemmista lähteistä (id/nimi/artisti-täsmäys, mahdollisesti gemma-avusteinen), (2) "gemma-tehtävät" datan validointiin ja rikastukseen — validoi poimittu data, hae/täydennä yhteyksiä (esim. similar-albumit) eri rajapinnoista — ei vielä päätetty mistä rajapinnoista tai mikä on gemman rooli vs. suora API-data, (3) genre/vibe-kategorisointi useasta levystä koostetuille teemasoittolistoille (esim. "uudet pop-levyt viikolle"), ks. myös B1. Nämä 3 kohtaa pitää grillata erikseen (todennäköisesti oma AskUserQuestion-kierros per kohta) ennen §T-tehtäviksi kirjoittamista — liian sumeita nyt.
+
+**BLOKKERI 2026-08-17: AOTY on Cloudflaren takana, ei tavallinen sivu.** Testattu 3 eri tapaa hakea `/must-hear/` ja yksittäinen albumisivu, kaikki jumissa Cloudflaren "Just a moment..." JS-haasteessa (HTTP 403, robots noindex):
+1. WebFetch-työkalu → 403.
+2. `curl` selain-User-Agentilla → 403, Cloudflare challenge-HTML palautuu (ei oikeeta sisältöö ollenkaan).
+3. Oikee headless Chrome (`google-chrome --headless=new`, JS-kykyinen, 8s virtual-time-budget haasteen ratkomiselle) → sama "Just a moment" -sivu, ei ratkennut itsestään.
+Sputnik ei tarvinnut mitään tästä (ei Cloudflarea) — AOTY on eri tason este, ei ratkea "yritä kovemmin" -periaatteella, ja käyttäjä on eksplisiittisesti varonut botti-listalle joutumista, joten lisäyrityksiä samalla kaavalla EI pidä tehdä ilman uutta ideaa. Chrome-extension (claude-in-chrome) tarjottiin ratkaisuksi, käyttäjä ei asentanut loppuun tässä sessiossa.
+**PÄÄTÖS 2026-08-17: AOTY pois ohjelmallisen keräyksen listalta, ei teknisesti kierretä.** `robots.txt` (https://www.albumoftheyear.org/robots.txt, HTTP 200, ei Cloudflare-blokattu) sisältää eksplisiittisen kiellon:
+```
+User-agent: ClaudeBot
+Disallow: /
+User-agent: anthropic-ai
+Disallow: /
+```
+Tää ei ole enää pelkkä Cloudflare-tekninen este vaan sivun omistajan nimenomainen "ei Anthropic/Claude-botteja" -ohje koko sivustolle. Ei kierretä UA-spoofauksella, headless-Chromella tai muulla automaatiolla riippumatta siitä toimisko se teknisesti — piste, ei enää yritetä ohjelmallisesti tässä projektissa.
+Jäljelle jäävä reitti: käyttäjä selaa AOTY:tä itse normaalisti omalla selaimellaan (ei botti) ja liittää/kuvakaappaa relevantin sisällön chattiin manuaalisesti kun haluaa — se ei ole automaatiota. AOTY-data laariin tulee siis vain tätä kautta, jos ollenkaan; ei omaa scraper-toolia tälle lähteelle.

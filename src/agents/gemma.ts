@@ -10,7 +10,7 @@ import {
 	appleMusicListPlaylists,
 	appleMusicSearchTracks,
 } from '../tools/apple-music.ts';
-import { sputnikGetAlbumReview, sputnikListBestNewMusic } from '../tools/sputnik.ts';
+import { sputnikGetAlbumReview, sputnikListBestNewMusic, sputnikRecordPick } from '../tools/sputnik.ts';
 
 // flue run loads only this module (no app.ts), so the provider is
 // registered here at top level rather than in app.ts.
@@ -48,13 +48,15 @@ function AlbumPicker() {
 	useTool(sputnikGetAlbumReview);
 	useTool(appleMusicSearchTracks);
 	useTool(appleMusicAddTracks);
+	useTool(sputnikRecordPick);
 	return `You process EXACTLY ONE album for a "new music" playlist — never more, even if the task prompt lists several. You'll be given one album's artist, album title, its Sputnikmusic review URL, and an Apple Music playlistId that already exists — your job is to add this one album's best tracks (if any) to that playlist. If the task prompt describes more than one album, process only the first one it names and say so in your reply — do not loop through the rest yourself; the parent is responsible for giving you one task per album.
 
 1. Call sputnik_get_album_review with the given URL.
-2. Pick up to 2 tracks the review explicitly praises as a highlight of THIS album — a single called out by name, a line like "the standout is...", or a track the reviewer says they loved/is one of the best on the record. mentionedTracks lists EVERY quoted song title in the review unfiltered, most of them are NOT picks — read reviewText to tell which ones are real praise of this album's own tracks (not a style comparison, a lyric example, or a track from a DIFFERENT album/chapter). If the review doesn't clearly praise any specific track by name, pick 0 — don't force a pick from a vague mention.
+2. Pick up to 2 tracks from THIS album — they do NOT need to be praised as "the best" or a "highlight", just a real track of this album that the review actually talks about (named while describing what it sounds like, quoting a lyric from it, noting it stands out in any way — positive or not). mentionedTracks lists EVERY quoted song title in the review unfiltered; read reviewText to tell which ones are genuinely about THIS album's own tracks (not a style comparison to another artist, or a track from a DIFFERENT album/chapter). If the review names no specific track from this album at all, pick 0 — don't invent a track that isn't mentioned.
 3. For each picked track, call apple_music_search_tracks (artist + track name, both always included). Check that the returned "name" and "artistName" fields actually correspond to the track you searched for — a result for an unrelated song or artist is NOT a match even as the top hit. If it doesn't match, retry once with a simplified query (e.g. drop a parenthetical qualifier like "(CL)" from the artist name, or drop minor words from the track title). If it still doesn't match, drop that track — do not substitute a different song.
 4. If you found any trackIds, call apple_music_add_tracks with the given playlistId and those trackIds. If you found none, don't call it at all.
-5. Reply with ONLY a short summary: which track(s) you added (by name), or that none qualified / none were found on Apple Music, and why. No other commentary.`;
+5. ALWAYS call sputnik_record_pick with the review URL, artist, album, and the list of track names you actually added (empty list [] if none) — do this last, even if step 4 added nothing. This is what stops the album from being suggested again on a future run.
+6. Reply with ONLY a short summary: which track(s) you added (by name), or that none qualified / none were found on Apple Music, and why. No other commentary.`;
 }
 
 export function Gemma() {
@@ -69,8 +71,9 @@ export function Gemma() {
 	useSubagent({
 		name: 'album_picker',
 		description:
-			'Processes ONE album for the new-music playlist: fetches its Sputnikmusic review, picks up to 2 explicitly-praised ' +
-			'tracks, finds them on Apple Music, and adds them straight to a given playlistId. Give it exactly ONE album (artist, ' +
+			'Processes ONE album for the new-music playlist: fetches its Sputnikmusic review, picks up to 2 tracks the review actually talks about ' +
+			'tracks, finds them on Apple Music, adds them straight to a given playlistId, and records the pick so the album is ' +
+			"never suggested again on a future run. Give it exactly ONE album (artist, " +
 			'title, review URL, target playlistId) per task call — it will refuse to process more than one even if you list ' +
 			'several in the prompt. For N albums, make N separate task tool calls (one per album), all in the same turn so they ' +
 			'run in parallel — never describe multiple albums inside a single task call, that serializes them into one ' +
